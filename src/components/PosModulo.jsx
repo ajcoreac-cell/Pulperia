@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import {
   Search, Plus, Minus, Trash2, ShoppingCart,
-  X, CheckCircle2, MessageCircle, Smartphone, Scale
+  X, CheckCircle2, MessageCircle, Smartphone, Scale, UserPlus
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 
@@ -46,8 +46,20 @@ export default function PosModulo({
   const [fechaLimite, setFechaLimite] = useState('');
   const [procesando, setProcesando] = useState(false);
 
+  // Alta rápida de cliente desde el modal de fiado
+  const [mostrarNuevoCliente, setMostrarNuevoCliente] = useState(false);
+  const [nuevoClienteNombre, setNuevoClienteNombre] = useState('');
+  const [nuevoClienteTel, setNuevoClienteTel] = useState('');
+  const [creandoCliente, setCreandoCliente] = useState(false);
+  const [clientesLocales, setClientesLocales] = useState([]);
+
   // Resumen post-venta
   const [ultimaVenta, setUltimaVenta] = useState(null);
+
+  const listaClientes = [
+    ...clientes,
+    ...clientesLocales.filter((loc) => !clientes.some((c) => c.id === loc.id)),
+  ].sort((a, b) => a.nombre.localeCompare(b.nombre));
 
   const productosFiltrados = productos.filter((p) =>
     p.nombre.toLowerCase().includes(busqueda.toLowerCase())
@@ -267,9 +279,40 @@ export default function PosModulo({
   function abrirCobro() {
     setTipoPago('CONTADO');
     setEfectivoRecibido('');
-    setClienteId(clientes[0]?.id || '');
+    setClienteId(listaClientes[0]?.id || '');
     setFechaLimite('');
+    setMostrarNuevoCliente(false);
     setModalCobro(true);
+  }
+
+  async function crearClienteRapido() {
+    if (!supabase || !nuevoClienteNombre.trim()) return;
+    setCreandoCliente(true);
+
+    const { data, error } = await supabase
+      .from('clientes')
+      .insert([
+        {
+          nombre: nuevoClienteNombre.trim(),
+          telefono: nuevoClienteTel.trim() || null,
+          saldo_pendiente: 0,
+        },
+      ])
+      .select()
+      .single();
+
+    setCreandoCliente(false);
+    if (error) {
+      alert('Error al crear cliente: ' + error.message);
+      return;
+    }
+
+    setClientesLocales((prev) => [...prev, data]);
+    setClienteId(data.id);
+    setNuevoClienteNombre('');
+    setNuevoClienteTel('');
+    setMostrarNuevoCliente(false);
+    onRefresh();
   }
 
   async function confirmarVenta(e) {
@@ -359,7 +402,7 @@ export default function PosModulo({
     // 5. Si es FIADO, sumar al saldo_pendiente del cliente
     let clienteFiado = null;
     if (tipoPago === 'FIADO' && clienteId) {
-      clienteFiado = clientes.find((c) => c.id === clienteId);
+      clienteFiado = listaClientes.find((c) => c.id === clienteId);
       if (clienteFiado) {
         const nuevoSaldo = +(Number(clienteFiado.saldo_pendiente) + totalCarrito).toFixed(2);
         await supabase
@@ -528,8 +571,7 @@ export default function PosModulo({
           </div>
         </div>
       )}
-
-      {/* Modal: Fracciones / Decimales para Peso (libra) o Litro */}
+{/* Modal: Fracciones / Decimales para Peso (libra) o Litro */}
       {fraccionModal && (
         <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
           <form
@@ -827,21 +869,60 @@ export default function PosModulo({
             ) : (
               <div className="space-y-2.5">
                 <div>
-                  <label className="text-xs font-semibold text-slate-600">Cliente *</label>
-                  <select
-                    required
-                    value={clienteId}
-                    onChange={(e) => setClienteId(e.target.value)}
-                    className="w-full mt-1 border border-slate-200 rounded-xl px-3 py-2 text-sm bg-white"
-                  >
-                    <option value="">Selecciona un cliente...</option>
-                    {clientes.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.nombre} (Debe: {moneda}{Number(c.saldo_pendiente).toFixed(2)})
-                      </option>
-                    ))}
-                  </select>
+                  <div className="flex items-center justify-between">
+                    <label className="text-xs font-semibold text-slate-600">Cliente *</label>
+                    <button
+                      type="button"
+                      onClick={() => setMostrarNuevoCliente(!mostrarNuevoCliente)}
+                      className="text-xs font-bold text-amber-600 flex items-center gap-1 hover:underline"
+                    >
+                      <UserPlus size={13} />
+                      {mostrarNuevoCliente ? 'Cancelar' : 'Nuevo'}
+                    </button>
+                  </div>
+
+                  {mostrarNuevoCliente ? (
+                    <div className="mt-1.5 bg-amber-50 border border-amber-200 rounded-xl p-2.5 space-y-2">
+                      <input
+                        type="text"
+                        value={nuevoClienteNombre}
+                        onChange={(e) => setNuevoClienteNombre(e.target.value)}
+                        placeholder="Nombre del cliente *"
+                        className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
+                      />
+                      <input
+                        type="tel"
+                        value={nuevoClienteTel}
+                        onChange={(e) => setNuevoClienteTel(e.target.value)}
+                        placeholder="WhatsApp (ej. 50588888888)"
+                        className="w-full border border-slate-200 rounded-lg px-3 py-2 text-sm bg-white"
+                      />
+                      <button
+                        type="button"
+                        onClick={crearClienteRapido}
+                        disabled={creandoCliente || !nuevoClienteNombre.trim()}
+                        className="w-full bg-amber-500 text-white py-2 rounded-lg text-xs font-bold disabled:opacity-50"
+                      >
+                        {creandoCliente ? 'Guardando...' : 'Guardar y seleccionar'}
+                      </button>
+                    </div>
+                  ) : (
+                    <select
+                      required
+                      value={clienteId}
+                      onChange={(e) => setClienteId(e.target.value)}
+                      className="w-full mt-1 border border-slate-200 rounded-xl px-3 py-2 text-sm bg-white"
+                    >
+                      <option value="">Selecciona un cliente...</option>
+                      {listaClientes.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.nombre} (Debe: {moneda}{Number(c.saldo_pendiente).toFixed(2)})
+                        </option>
+                      ))}
+                    </select>
+                  )}
                 </div>
+
                 <div>
                   <label className="text-xs font-semibold text-slate-600">
                     Fecha límite de pago (opcional)
@@ -904,3 +985,4 @@ export default function PosModulo({
     </div>
   );
 }
+    
