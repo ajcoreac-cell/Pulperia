@@ -318,9 +318,18 @@ export default function PosModulo({
   async function confirmarVenta(e) {
     e.preventDefault();
     if (!supabase || carrito.length === 0) return;
+
     if (tipoPago === 'FIADO' && !clienteId) {
       alert('Selecciona un cliente para registrar el fiado.');
       return;
+    }
+
+    if (tipoPago === 'CONTADO') {
+      const recibido = Number(efectivoRecibido);
+      if (!efectivoRecibido || Number.isNaN(recibido) || recibido < totalCarrito) {
+        alert(`El efectivo recibido debe ser igual o mayor a ${moneda}${totalCarrito.toFixed(2)}.`);
+        return;
+      }
     }
 
     setProcesando(true);
@@ -359,7 +368,7 @@ export default function PosModulo({
 
     await supabase.from('ventas_detalle').insert(detalles);
 
-    // 3. Descontar stock agrupado por producto (soporta múltiples fracciones del mismo producto en un carrito)
+    // 3. Descontar stock agrupado por producto
     const descuentoStock = {};
     for (const item of carrito) {
       if (item.producto_id && item.tipo_venta !== 'MONTO') {
@@ -571,7 +580,8 @@ export default function PosModulo({
           </div>
         </div>
       )}
-{/* Modal: Fracciones / Decimales para Peso (libra) o Litro */}
+
+      {/* Modal: Fracciones / Decimales para Peso (libra) o Litro */}
       {fraccionModal && (
         <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
           <form
@@ -597,7 +607,6 @@ export default function PosModulo({
               <b>{moneda}{Number(fraccionModal.precio_venta).toFixed(2)}</b>
             </p>
 
-            {/* Botones rápidos de fracción */}
             <div className="grid grid-cols-4 gap-2">
               {FRACCIONES.map((f) => {
                 const activo = Number(cantidadFraccion) === f.valor;
@@ -678,7 +687,6 @@ export default function PosModulo({
               </button>
             </div>
 
-            {/* Selector de operadora */}
             <div className="grid grid-cols-2 gap-2">
               {operadoras.map((op) => {
                 const activo = op.id === opSeleccionadaId;
@@ -702,7 +710,6 @@ export default function PosModulo({
               })}
             </div>
 
-            {/* Saldo libre */}
             <form onSubmit={agregarSaldoLibreAlCarrito} className="bg-slate-50 p-3 rounded-2xl border border-slate-200 space-y-2">
               <p className="text-xs font-bold text-slate-700">Saldo libre</p>
               <div className="grid grid-cols-2 gap-2">
@@ -736,7 +743,6 @@ export default function PosModulo({
               </button>
             </form>
 
-            {/* Paquetes */}
             <div className="space-y-1.5">
               <p className="text-xs font-bold text-slate-600">Paquetes disponibles</p>
               {paquetesDeOp.map((pq) => (
@@ -850,16 +856,23 @@ export default function PosModulo({
             {tipoPago === 'CONTADO' ? (
               <div className="space-y-2">
                 <label className="text-xs font-semibold text-slate-600">
-                  Efectivo recibido ({moneda}) - opcional
+                  Efectivo recibido ({moneda}) *
                 </label>
                 <input
                   type="number"
                   step="0.01"
+                  min={totalCarrito}
+                  required
                   value={efectivoRecibido}
                   onChange={(e) => setEfectivoRecibido(e.target.value)}
-                  placeholder={`Ej. ${Math.ceil(totalCarrito / 10) * 10}`}
-                  className="w-full border border-slate-200 rounded-xl px-3 py-2 text-base font-bold"
+                  placeholder={`Mínimo ${totalCarrito.toFixed(2)}`}
+                  className="w-full border border-slate-200 rounded-xl px-3 py-2 text-base font-bold focus:outline-none focus:ring-2 focus:ring-orange-500"
                 />
+                {efectivoRecibido !== '' && Number(efectivoRecibido) < totalCarrito && (
+                  <p className="text-xs font-bold text-red-600 text-right">
+                    Faltan {moneda}{(totalCarrito - Number(efectivoRecibido)).toFixed(2)}
+                  </p>
+                )}
                 {Number(efectivoRecibido) >= totalCarrito && (
                   <p className="text-sm font-extrabold text-emerald-700 text-right">
                     Vuelto: {moneda}{vuelto.toFixed(2)}
@@ -939,7 +952,10 @@ export default function PosModulo({
 
             <button
               type="submit"
-              disabled={procesando}
+              disabled={
+                procesando ||
+                (tipoPago === 'CONTADO' && Number(efectivoRecibido) < totalCarrito)
+              }
               className="w-full bg-gradient-to-r from-orange-500 to-amber-500 text-white py-3 rounded-2xl font-bold text-sm shadow active:scale-[0.98] transition disabled:opacity-50"
             >
               {procesando ? 'Registrando...' : 'Confirmar Venta'}
@@ -985,4 +1001,3 @@ export default function PosModulo({
     </div>
   );
 }
-    
