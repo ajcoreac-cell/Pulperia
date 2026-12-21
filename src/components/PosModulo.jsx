@@ -1,9 +1,16 @@
 import React, { useState } from 'react';
 import {
   Search, Plus, Minus, Trash2, ShoppingCart,
-  X, CheckCircle2, MessageCircle, Smartphone
+  X, CheckCircle2, MessageCircle, Smartphone, Scale
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
+
+const FRACCIONES = [
+  { label: '1/4', valor: 0.25 },
+  { label: '1/2', valor: 0.5 },
+  { label: '3/4', valor: 0.75 },
+  { label: '1', valor: 1 },
+];
 
 export default function PosModulo({
   productos,
@@ -20,6 +27,10 @@ export default function PosModulo({
   // Modal para productos por monto (verduras)
   const [montoLibreModal, setMontoLibreModal] = useState(null);
   const [montoInput, setMontoInput] = useState('10');
+
+  // Modal para productos por PESO (libra) o LITRO (decimales / fracciones)
+  const [fraccionModal, setFraccionModal] = useState(null);
+  const [cantidadFraccion, setCantidadFraccion] = useState('1');
 
   // Modal de recargas dentro del mismo PDV
   const [modalRecarga, setModalRecarga] = useState(false);
@@ -56,6 +67,13 @@ export default function PosModulo({
       return;
     }
 
+    // Si es por PESO (libra) o LITRO, abrir selector decimal/fracción
+    if (prod.tipo_venta === 'PESO' || prod.tipo_venta === 'LITRO') {
+      setFraccionModal(prod);
+      setCantidadFraccion('0.5');
+      return;
+    }
+
     setCarrito((prev) => {
       const existe = prev.find((i) => i.key === `p-${prod.id}`);
       if (existe) {
@@ -84,6 +102,37 @@ export default function PosModulo({
         },
       ];
     });
+  }
+
+  // Confirmar cantidad decimal (libra o litro)
+  function confirmarFraccion(e) {
+    e?.preventDefault();
+    const cant = parseFloat(cantidadFraccion);
+    if (!fraccionModal || !cant || cant <= 0) return;
+
+    const precioUnit = Number(fraccionModal.precio_venta);
+    const subtotal = +(cant * precioUnit).toFixed(2);
+    const uni = fraccionModal.unidad_venta || (fraccionModal.tipo_venta === 'LITRO' ? 'litro' : 'libra');
+
+    setCarrito((prev) => [
+      ...prev,
+      {
+        key: `f-${fraccionModal.id}-${Date.now()}`,
+        producto_id: fraccionModal.id,
+        paquete_recarga_id: null,
+        operadora_id: null,
+        costo_saldo: 0,
+        descripcion: `${fraccionModal.nombre} (${cant} ${uni})`,
+        tipo_venta: fraccionModal.tipo_venta,
+        unidad_venta: uni,
+        stock_actual: Number(fraccionModal.stock_actual),
+        cantidad: cant,
+        precio: precioUnit,
+        subtotal,
+      },
+    ]);
+    setFraccionModal(null);
+    setCantidadFraccion('1');
   }
 
   function confirmarMontoLibre() {
@@ -203,9 +252,9 @@ export default function PosModulo({
       prev
         .map((item) => {
           if (item.key !== key) return item;
-          const nueva = Math.max(0, +(item.cantidad + delta).toFixed(2));
+          const nueva = Math.max(0, +(item.cantidad + delta).toFixed(3));
           if (nueva === 0) return null;
-          return { ...item, cantidad: nueva, subtotal: nueva * item.precio };
+          return { ...item, cantidad: nueva, subtotal: +(nueva * item.precio).toFixed(2) };
         })
         .filter(Boolean)
     );
@@ -267,14 +316,23 @@ export default function PosModulo({
 
     await supabase.from('ventas_detalle').insert(detalles);
 
-    // 3. Descontar stock de productos normales
+    // 3. Descontar stock agrupado por producto (soporta múltiples fracciones del mismo producto en un carrito)
+    const descuentoStock = {};
     for (const item of carrito) {
       if (item.producto_id && item.tipo_venta !== 'MONTO') {
-        const nuevoStock = Math.max(0, +(item.stock_actual - item.cantidad).toFixed(3));
+        descuentoStock[item.producto_id] =
+          (descuentoStock[item.producto_id] || 0) + item.cantidad;
+      }
+    }
+
+    for (const [prodId, cantDescontar] of Object.entries(descuentoStock)) {
+      const prod = productos.find((p) => p.id === prodId);
+      if (prod) {
+        const nuevoStock = Math.max(0, +(Number(prod.stock_actual) - cantDescontar).toFixed(3));
         await supabase
           .from('productos')
           .update({ stock_actual: nuevoStock })
-          .eq('id', item.producto_id);
+          .eq('id', prodId);
       }
     }
 
@@ -421,7 +479,7 @@ export default function PosModulo({
                     </p>
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
-                    {item.tipo_venta !== 'MONTO' && item.tipo_venta !== 'RECARGA' && (
+                    {item.tipo_venta === 'UNIDAD' && (
                       <>
                         <button
                           onClick={() => cambiarCantidad(item.key, -1)}
@@ -468,6 +526,96 @@ export default function PosModulo({
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Modal: Fracciones / Decimales para Peso (libra) o Litro */}
+      {fraccionModal && (
+        <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4">
+          <form
+            onSubmit={confirmarFraccion}
+            className="bg-white w-full sm:max-w-xs rounded-t-3xl sm:rounded-3xl p-5 space-y-3.5 shadow-xl"
+          >
+            <div className="flex items-center justify-between pb-2 border-b">
+              <h3 className="font-extrabold text-base flex items-center gap-2">
+                <Scale size={18} className="text-orange-500" />
+                {fraccionModal.nombre}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setFraccionModal(null)}
+                className="p-1 rounded-lg hover:bg-slate-100"
+              >
+                <X size={20} />
+              </button>
+            </div>
+
+            <p className="text-xs text-slate-500">
+              Precio por {fraccionModal.unidad_venta}:{' '}
+              <b>{moneda}{Number(fraccionModal.precio_venta).toFixed(2)}</b>
+            </p>
+
+            {/* Botones rápidos de fracción */}
+            <div className="grid grid-cols-4 gap-2">
+              {FRACCIONES.map((f) => {
+                const activo = Number(cantidadFraccion) === f.valor;
+                return (
+                  <button
+                    key={f.label}
+                    type="button"
+                    onClick={() => setCantidadFraccion(String(f.valor))}
+                    className={`py-2.5 rounded-xl text-xs font-extrabold border transition ${
+                      activo
+                        ? 'bg-orange-500 text-white border-orange-500 shadow-sm'
+                        : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-orange-50'
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div>
+              <label className="text-xs font-semibold text-slate-600">
+                Cantidad exacta ({fraccionModal.unidad_venta})
+              </label>
+              <input
+                type="number"
+                step="0.01"
+                min="0.01"
+                inputMode="decimal"
+                value={cantidadFraccion}
+                onChange={(e) => setCantidadFraccion(e.target.value)}
+                className="w-full mt-1 border border-slate-300 rounded-xl px-3 py-2.5 text-lg font-extrabold focus:outline-none focus:ring-2 focus:ring-orange-500"
+                autoFocus
+              />
+            </div>
+
+            <div className="bg-orange-50 border border-orange-100 rounded-xl p-2.5 flex items-center justify-between text-xs">
+              <span className="text-orange-800 font-medium">Subtotal:</span>
+              <span className="text-base font-extrabold text-orange-600">
+                {moneda}
+                {((parseFloat(cantidadFraccion) || 0) * Number(fraccionModal.precio_venta)).toFixed(2)}
+              </span>
+            </div>
+
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setFraccionModal(null)}
+                className="flex-1 py-2.5 rounded-xl border border-slate-200 text-sm font-semibold"
+              >
+                Cancelar
+              </button>
+              <button
+                type="submit"
+                className="flex-1 py-2.5 rounded-xl bg-gradient-to-r from-orange-500 to-amber-500 text-white text-sm font-bold shadow"
+              >
+                Agregar
+              </button>
+            </div>
+          </form>
         </div>
       )}
 
