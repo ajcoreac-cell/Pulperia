@@ -366,7 +366,7 @@ export default function InventarioModulo({
                   <input
                     value={form.unidad_compra}
                     onChange={(e) => setForm({ ...form, unidad_compra: e.target.value })}
-                    placeholder="bolsa, bidón, caja"
+                    placeholder="saco, bolsa, bidón"
                     className="w-full mt-0.5 border border-slate-200 rounded-lg px-2.5 py-1.5 text-sm bg-white"
                   />
                 </div>
@@ -387,31 +387,60 @@ export default function InventarioModulo({
             <div className="grid grid-cols-2 gap-2.5">
               <div>
                 <label className="text-xs font-semibold text-slate-600">
-                  Costo compra ({moneda})
+                  Costo del {form.unidad_compra || 'saco/bidón'} ({moneda})
                 </label>
                 <input
                   type="number"
                   step="0.01"
                   value={form.costo_compra}
                   onChange={(e) => setForm({ ...form, costo_compra: e.target.value })}
-                  placeholder="Del bidón o bolsa"
+                  placeholder={`Ej. 1700`}
                   className="w-full mt-1 border border-slate-200 rounded-xl px-3 py-2 text-sm"
                 />
               </div>
               <div>
                 <label className="text-xs font-semibold text-slate-600">
-                  Precio venta ({moneda})
+                  Precio venta x {UNIDADES_AUTO[form.tipo_venta] || 'unidad'} ({moneda})
                 </label>
                 <input
                   type="number"
                   step="0.01"
                   value={form.precio_venta}
                   onChange={(e) => setForm({ ...form, precio_venta: e.target.value })}
-                  placeholder={`Por ${UNIDADES_AUTO[form.tipo_venta] || 'unidad'}`}
+                  placeholder="Ej. 18"
                   className="w-full mt-1 border border-slate-200 rounded-xl px-3 py-2 text-sm"
                 />
               </div>
             </div>
+
+            {/* Cálculo automático de costo y ganancia por unidad */}
+            {Number(form.costo_compra) > 0 && Number(form.factor_conversion) > 0 && (
+              <div className="bg-emerald-50 border border-emerald-200 px-3 py-2 rounded-xl text-xs text-emerald-900 flex items-center justify-between">
+                <span>
+                  Costo unitario:{' '}
+                  <b>
+                    {moneda}
+                    {(Number(form.costo_compra) / Number(form.factor_conversion)).toFixed(2)}
+                  </b>
+                </span>
+                {Number(form.precio_venta) > 0 && (
+                  <span
+                    className={
+                      Number(form.precio_venta) >=
+                      Number(form.costo_compra) / Number(form.factor_conversion)
+                        ? 'text-emerald-700 font-bold'
+                        : 'text-red-600 font-bold'
+                    }
+                  >
+                    Ganancia: {moneda}
+                    {(
+                      Number(form.precio_venta) -
+                      Number(form.costo_compra) / Number(form.factor_conversion)
+                    ).toFixed(2)}
+                  </span>
+                )}
+              </div>
+            )}
 
             <div className="grid grid-cols-2 gap-2.5">
               <div>
